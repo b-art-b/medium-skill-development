@@ -1,0 +1,54 @@
+name: Deploy Skills to Snowflake
+
+on:
+  push:
+    branches: [main]
+    paths: ['skills/**']
+  pull_request:
+    branches: [main]
+    paths: ['skills/**']
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pyyaml pytest
+      - run: pytest tests/ -v
+
+  deploy:
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: Snowflake-Labs/snowflake-cli-action@v1
+        with:
+          cli-version: latest
+          default-connection-name: prod
+        env:
+          SNOWFLAKE_CONNECTIONS_PROD_ACCOUNT: ${{ secrets.SF_ACCOUNT }}
+          SNOWFLAKE_CONNECTIONS_PROD_USER: ${{ secrets.SF_USER }}
+          SNOWFLAKE_CONNECTIONS_PROD_PASSWORD: ${{ secrets.SF_PASSWORD }}
+          SNOWFLAKE_CONNECTIONS_PROD_WAREHOUSE: ${{ secrets.SF_WAREHOUSE }}
+          SNOWFLAKE_CONNECTIONS_PROD_DATABASE: SKILLS_HUB
+          SNOWFLAKE_CONNECTIONS_PROD_SCHEMA: PUBLIC
+
+      - name: Deploy changed skills
+        env:
+          # main branch → STAGING; feature branches → DEV
+          TARGET_SCHEMA: ${{ github.ref == 'refs/heads/main' && 'STAGING' || 'DEV' }}
+        run: |
+          CHANGED=$(git diff --name-only HEAD~1 HEAD -- skills/ | \
+                    sed 's|skills/\([^/]*\)/.*|\1|' | sort -u)
+          for skill in $CHANGED; do
+            echo "Deploying $skill to SKILLS_HUB.${TARGET_SCHEMA}.SKILL_STAGE"
+            snow sql -q "PUT file://skills/${skill}/* \
+              @SKILLS_HUB.${TARGET_SCHEMA}.SKILL_STAGE/skills/${skill}/ \
+              AUTO_COMPRESS=FALSE OVERWRITE=TRUE;"
+          done
