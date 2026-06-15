@@ -36,4 +36,3 @@ Returns JSON with fields: `warehouses`, `anomalies`, `recommendations`, `total_c
 
 - IMPORTED PRIVILEGES ON DATABASE SNOWFLAKE
 
-
